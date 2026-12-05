@@ -53,6 +53,35 @@ Register the intended administrator first, then run `npm run promote-admin -- ad
 ## API overview
 All application endpoints are under `/api/v1`; legacy `/api` remains available for compatibility. Health checks are `/api/health` and `/api/ready`. Core resources include auth, profiles, communities/memberships, posts/comments, events/registrations, businesses, opportunities/applications, reports, notifications and administration.
 
+The social core includes authenticated post creation, editing and deletion, public profile and post views, comments with author deletion, and atomic like/unlike actions.
+
+## Environment variables
+
+Server variables belong in `server/.env`:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `MONGODB_URI` | Yes | MongoDB connection string |
+| `JWT_SECRET` | Yes | Signs HTTP-only authentication cookies; use 32+ random characters |
+| `JWT_EXPIRES_IN` | No | JWT lifetime, default `1d` |
+| `CLIENT_URL` | Yes in production | Comma-separated allowed frontend origins |
+| `COOKIE_NAME` | No | Authentication cookie name, default `communitylink_token` |
+| `COOKIE_SAME_SITE` | No | Cookie SameSite mode; use `none` for cross-site production |
+| `PORT` | No | API port, default `5000` |
+| `NODE_ENV` | No | Runtime mode; use `production` on the hosted API |
+| `MONGO_URI` | No | Legacy database URI fallback; `MONGODB_URI` is preferred |
+| `CLOUDINARY_CLOUD_NAME` | Optional | Enables Cloudinary profile uploads |
+| `CLOUDINARY_API_KEY` | Optional | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Optional | Cloudinary API secret |
+
+Frontend variables belong in `client/.env`:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `VITE_API_URL` | No locally / in production as needed | API base URL, default is `/api/v1` |
+
+All `CLOUDINARY_*` values are server-only. Never put secrets in `VITE_*` variables.
+
 ## Authentication and security
 - Passwords are hashed with bcryptjs.
 - JWTs are stored in HTTP-only cookies; tokens are not stored in localStorage.
@@ -71,4 +100,4 @@ Deploy `client/` to Vercel and `server/` to Render; use MongoDB Atlas and Cloudi
 The nine-member allocation and shared-file ownership rules remain in the project specification. The central API router provides a consistent integration surface; module owners should review and take ownership of their assigned modules before merging feature branches.
 
 ## Project status
-This is an implementation baseline, not a claim of production certification. A live MongoDB instance, configured secrets, real user testing, deployment settings, and the team's review of module ownership are still required before final submission.
+The backend test suite and frontend production build pass in this repository. A live MongoDB instance, private environment values, database-backed user journeys, browser verification and a real deployment remain manual blockers.

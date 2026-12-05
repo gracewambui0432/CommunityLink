@@ -369,6 +369,47 @@ router.patch(
   })
 );
 
+// Retrieve a public user profile and that user's published posts.
+router.get(
+  "/users/:id",
+  optionalAuth,
+  asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid user ID.");
+    }
+
+    const user = await User.findById(req.params.id).select(
+      "-password -email -globalRole"
+    );
+
+    if (!user || !user.isActive) {
+      return fail(res, 404, "User not found.");
+    }
+
+    const posts = await Post.find({
+      author: user.id,
+      status: "published",
+    })
+      .populate("community", "name visibility")
+      .populate("author", "name avatar")
+      .sort({ createdAt: -1 })
+      .limit(50);
+
+    const visiblePosts = [];
+    for (const post of posts) {
+      if (
+        post.community.visibility === "public" ||
+        (req.user &&
+          ((await member(req.user.id, post.community.id)) || isAdmin(req)))
+      ) {
+        visiblePosts.push(post);
+      }
+    }
+
+    ok(res, { user, posts: visiblePosts });
+  })
+);
+
 /*
  * Upload or replace the authenticated user's profile photo.
  *
@@ -832,21 +873,31 @@ router.get(
       return fail(res, 403, "Membership required.");
     }
 
-    ok(
-      res,
-      await page(
-        Post,
-        {
-          community: community.id,
-          status: "published",
-        },
-        req,
-        {
-          path: "author",
-          select: "name avatar",
-        }
-      )
+    const result = await page(
+      Post,
+      {
+        community: community.id,
+        status: "published",
+      },
+      req,
+      {
+        path: "author",
+        select: "name avatar",
+      }
     );
+
+    ok(res, {
+      ...result,
+      items: result.items.map((post) => ({
+        ...post.toObject(),
+        likeCount: post.likedBy?.length || 0,
+        liked:
+          !!req.user &&
+          post.likedBy?.some(
+            (likedUser) => likedUser.toString() === req.user.id
+          ),
+      })),
+    });
   })
 );
 
@@ -855,6 +906,10 @@ router.post(
   "/communities/:id/posts",
   protect,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid community ID.");
+    }
+
     const membership = await member(req.user.id, req.params.id);
 
     if (!membership && !isAdmin(req)) {
@@ -867,15 +922,16 @@ router.post(
 
     if (
       typeof req.body.content !== "string" ||
-      !req.body.content.trim()
+      !req.body.content.trim() ||
+      req.body.content.length > 5000
     ) {
-      return fail(res, 400, "Post content is required.");
+      return fail(res, 400, "Post content must be 1–5000 characters.");
     }
 
     const post = await Post.create({
       community: req.params.id,
       author: req.user.id,
-      content: req.body.content,
+      content: req.body.content.trim(),
       image: req.body.image,
       visibility: req.body.visibility || "community",
     });
@@ -884,11 +940,68 @@ router.post(
   })
 );
 
+// Return a community feed for public and joined communities.
+router.get(
+  "/posts/feed",
+  optionalAuth,
+  asyncRoute(async (req, res) => {
+    let visibleCommunities;
+
+    if (!req.user) {
+      visibleCommunities = await Community.find({
+        status: "active",
+        visibility: "public",
+      }).distinct("_id");
+    } else {
+      const memberships = await Membership.find({
+        user: req.user.id,
+        status: "active",
+      }).distinct("community");
+      const publicCommunities = await Community.find({
+        status: "active",
+        visibility: "public",
+      }).distinct("_id");
+      visibleCommunities = [
+        ...new Set(
+          [...memberships, ...publicCommunities].map((value) =>
+            value.toString()
+          )
+        ),
+      ];
+    }
+
+    const posts = await Post.find({
+      community: { $in: visibleCommunities },
+      status: "published",
+    })
+      .populate("author", "name avatar")
+      .populate("community", "name visibility")
+      .sort({ createdAt: -1 })
+      .limit(50);
+
+    ok(res, {
+      items: posts.map((post) => ({
+        ...post.toObject(),
+        likeCount: post.likedBy?.length || 0,
+        liked:
+          !!req.user &&
+          post.likedBy?.some(
+            (likedUser) => likedUser.toString() === req.user.id
+          ),
+      })),
+    });
+  })
+);
+
 // Retrieve one published post and its related community information.
 router.get(
   "/posts/:id",
   optionalAuth,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid post ID.");
+    }
+
     const post = await Post.findOne({
       _id: req.params.id,
       status: "published",
@@ -917,22 +1030,29 @@ router.patch(
   "/posts/:id",
   protect,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid post ID.");
+    }
+
     const post = await Post.findById(req.params.id);
 
     if (!post) {
       return fail(res, 404, "Post not found.");
     }
 
-    const allowed =
-      post.author.toString() === req.user.id ||
-      await manager(req, post.community);
-
-    if (!allowed) {
+    if (post.author.toString() !== req.user.id) {
       return fail(res, 403, "Not authorized.");
     }
 
     if (req.body.content !== undefined) {
-      post.content = req.body.content;
+      if (
+        typeof req.body.content !== "string" ||
+        !req.body.content.trim() ||
+        req.body.content.length > 5000
+      ) {
+        return fail(res, 400, "Post content must be 1–5000 characters.");
+      }
+      post.content = req.body.content.trim();
     }
 
     if (req.body.image !== undefined) {
@@ -949,16 +1069,17 @@ router.delete(
   "/posts/:id",
   protect,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid post ID.");
+    }
+
     const post = await Post.findById(req.params.id);
 
     if (!post) {
       return fail(res, 404, "Post not found.");
     }
 
-    if (
-      post.author.toString() !== req.user.id &&
-      !(await manager(req, post.community))
-    ) {
+    if (post.author.toString() !== req.user.id) {
       return fail(res, 403, "Not authorized.");
     }
 
@@ -966,6 +1087,60 @@ router.delete(
     await post.save();
 
     ok(res, { message: "Post removed." });
+  })
+);
+
+// Like a post once using an atomic $addToSet update.
+router.post(
+  "/posts/:id/like",
+  protect,
+  asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid post ID.");
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post || post.status !== "published") {
+      return fail(res, 404, "Post not found.");
+    }
+
+    await Post.updateOne(
+      { _id: post.id },
+      { $addToSet: { likedBy: req.user.id } }
+    );
+
+    const updated = await Post.findById(post.id).select("likedBy");
+    ok(res, {
+      liked: true,
+      likeCount: updated.likedBy.length,
+    });
+  })
+);
+
+// Unlike a post with an atomic removal.
+router.delete(
+  "/posts/:id/like",
+  protect,
+  asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid post ID.");
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post || post.status !== "published") {
+      return fail(res, 404, "Post not found.");
+    }
+
+    await Post.updateOne(
+      { _id: post.id },
+      { $pull: { likedBy: req.user.id } }
+    );
+
+    const updated = await Post.findById(post.id).select("likedBy");
+    ok(res, {
+      liked: false,
+      likeCount: updated.likedBy.length,
+    });
   })
 );
 
@@ -1020,15 +1195,16 @@ router.post(
 
     if (
       typeof req.body.content !== "string" ||
-      !req.body.content.trim()
+      !req.body.content.trim() ||
+      req.body.content.length > 2000
     ) {
-      return fail(res, 400, "Comment content is required.");
+      return fail(res, 400, "Comment content must be 1–2000 characters.");
     }
 
     const comment = await Comment.create({
       post: post.id,
       author: req.user.id,
-      content: req.body.content,
+      content: req.body.content.trim(),
     });
 
     ok(res, { comment }, 201);
@@ -1040,22 +1216,28 @@ router.patch(
   "/comments/:id",
   protect,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid comment ID.");
+    }
+
     const comment = await Comment.findById(req.params.id);
 
     if (!comment) {
       return fail(res, 404, "Comment not found.");
     }
 
-    const post = await Post.findById(comment.post);
-
-    if (
-      comment.author.toString() !== req.user.id &&
-      !(await manager(req, post.community))
-    ) {
+    if (comment.author.toString() !== req.user.id) {
       return fail(res, 403, "Not authorized.");
     }
+    if (
+      typeof req.body.content !== "string" ||
+      !req.body.content.trim() ||
+      req.body.content.length > 2000
+    ) {
+      return fail(res, 400, "Comment content must be 1–2000 characters.");
+    }
 
-    comment.content = req.body.content ?? comment.content;
+    comment.content = req.body.content.trim();
 
     await comment.save();
     ok(res, { comment });
@@ -1067,18 +1249,17 @@ router.delete(
   "/comments/:id",
   protect,
   asyncRoute(async (req, res) => {
+    if (!id(req.params.id)) {
+      return fail(res, 400, "Invalid comment ID.");
+    }
+
     const comment = await Comment.findById(req.params.id);
 
     if (!comment) {
       return fail(res, 404, "Comment not found.");
     }
 
-    const post = await Post.findById(comment.post);
-
-    if (
-      comment.author.toString() !== req.user.id &&
-      !(await manager(req, post.community))
-    ) {
+    if (comment.author.toString() !== req.user.id) {
       return fail(res, 403, "Not authorized.");
     }
 

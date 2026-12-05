@@ -1,10 +1,30 @@
 import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
+import api from "../../services/api";
 import "./dashboard.css";
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const [posts, setPosts] = useState([]);
+  const [feedError, setFeedError] = useState("");
+  const [feedLoading, setFeedLoading] = useState(true);
   const firstName = user?.name?.trim().split(/\s+/)[0] || "there";
+
+  useEffect(() => {
+    async function loadFeed() {
+      try {
+        const response = await api.get("/posts/feed");
+        setPosts(response.data.data.items || []);
+      } catch (error) {
+        setFeedError(error.message);
+      } finally {
+        setFeedLoading(false);
+      }
+    }
+
+    loadFeed();
+  }, []);
 
   return (
     <div className="dashboard-main">
@@ -33,13 +53,36 @@ export default function DashboardPage() {
       <section className="dashboard-updates" aria-labelledby="updates-heading">
         <p className="eyebrow">Community updates</p>
         <h2 id="updates-heading">Your feed starts here</h2>
-        <div className="dashboard-feed-empty">
-          <p>
-            Join a conversation or explore a community to see what everyone
-            is sharing.
-          </p>
-          <Link to="/communities">Explore communities</Link>
-        </div>
+        {feedLoading ? (
+          <p className="page-state">Loading your feed…</p>
+        ) : feedError ? (
+          <p className="alert alert-error">{feedError}</p>
+        ) : posts.length === 0 ? (
+          <div className="dashboard-feed-empty">
+            <p>
+              Join a conversation or explore a community to see what everyone
+              is sharing.
+            </p>
+            <Link to="/communities">Explore communities</Link>
+          </div>
+        ) : (
+          <div className="dashboard-feed-list">
+            {posts.map((post) => (
+              <article className="feed-post" key={post._id}>
+                <p className="post-author">
+                  <Link to={`/users/${post.author?._id}`}>
+                    {post.author?.name || "Community member"}
+                  </Link>
+                </p>
+                {post.community?.name && (
+                  <p>{post.community.name}</p>
+                )}
+                <p>{post.content}</p>
+                <p>{post.likeCount || 0} likes</p>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

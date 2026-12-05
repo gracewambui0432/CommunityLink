@@ -10,6 +10,9 @@ const LoginPage = lazy(() => import("../pages/Auth/LoginPage"));
 const RegisterPage = lazy(() => import("../pages/Auth/RegisterPage"));
 const DashboardPage = lazy(() => import("../pages/Dashboard/DashboardPage"));
 const ProfilePage = lazy(() => import("../pages/Profile/ProfilePage"));
+const PublicProfilePage = lazy(() =>
+  import("../pages/Profile/PublicProfilePage")
+);
 const BusinessListPage = lazy(() =>
   import("../pages/Businesses/BusinessListPage")
 );
@@ -68,6 +71,7 @@ export default function AppRoutes() {
           <Route path="opportunities/:id" element={<OpportunityDetail />} />
           <Route path="dashboard" element={guard(<DashboardPage />)} />
           <Route path="profile" element={guard(<ProfilePage />)} />
+          <Route path="users/:id" element={<PublicProfilePage />} />
           <Route
             path="communities/create"
             element={guard(<CreateCommunity />)}

@@ -293,17 +293,22 @@ function CommunityFeed({ id }) {
       <ErrorMessage>{error}</ErrorMessage>
 
       {posts.map((post) => (
-        <PostItem key={post._id} post={post} />
+        <PostItem key={post._id} post={post} onChange={refresh} />
       ))}
     </section>
   );
 }
 
-function PostItem({ post }) {
+function PostItem({ post, onChange }) {
   const { user } = useAuth();
   const [comments, setComments] = useState([]);
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editContent, setEditContent] = useState(post.content);
+  const [liked, setLiked] = useState(post.liked || false);
+  const [likeCount, setLikeCount] = useState(post.likeCount || 0);
+  const ownsPost = user?.id === (post.author?.id || post.author?._id);
 
   useEffect(() => {
     api
@@ -330,6 +335,52 @@ function PostItem({ post }) {
     }
   }
 
+  async function toggleLike() {
+    try {
+      const response = liked
+        ? await api.delete(`/posts/${post._id}/like`)
+        : await api.post(`/posts/${post._id}/like`);
+      setLiked(response.data.data.liked);
+      setLikeCount(response.data.data.likeCount);
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+
+  async function savePost(e) {
+    e.preventDefault();
+    try {
+      await api.patch(`/posts/${post._id}`, { content: editContent });
+      setEditing(false);
+      setMessage("Post updated.");
+      onChange();
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+
+  async function deletePost() {
+    if (!window.confirm("Delete this post?")) return;
+    try {
+      await api.delete(`/posts/${post._id}`);
+      setMessage("Post deleted.");
+      onChange();
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+
+  async function deleteComment(commentId) {
+    try {
+      await api.delete(`/comments/${commentId}`);
+      const response = await api.get(`/posts/${post._id}/comments`);
+      const payload = unwrapData(response);
+      setComments(Array.isArray(payload.comments) ? payload.comments : []);
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+
   async function report() {
     try {
       await api.post(`/posts/${post._id}/reports`, {
@@ -343,8 +394,61 @@ function PostItem({ post }) {
 
   return (
     <article className="feed-post">
-      <p className="post-author">{post.author?.name || "Community member"}</p>
-      <p>{post.content}</p>
+      <p className="post-author">
+        {post.author?.id || post.author?._id ? (
+          <Link to={`/users/${post.author.id || post.author._id}`}>
+            {post.author.name || "Community member"}
+          </Link>
+        ) : (
+          post.author?.name || "Community member"
+        )}
+      </p>
+      {editing ? (
+        <form onSubmit={savePost} className="post-composer">
+          <textarea
+            rows="3"
+            required
+            maxLength="5000"
+            value={editContent}
+            onChange={(e) => setEditContent(e.target.value)}
+          />
+          <button className="button button-primary" type="submit">Save</button>
+          <button
+            className="button button-quiet"
+            type="button"
+            onClick={() => setEditing(false)}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <p>{post.content}</p>
+      )}
+
+      {user && (
+        <button className="button button-quiet" type="button" onClick={toggleLike}>
+          {liked ? "Unlike" : "Like"} ({likeCount})
+        </button>
+      )}
+
+      {ownsPost && !editing && (
+        <>
+          <button
+            className="button button-quiet"
+            type="button"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+          <button
+            className="button button-quiet"
+            type="button"
+            onClick={deletePost}
+          >
+            Delete
+          </button>
+        </>
+      )}
 
       {user && (
         <button className="button button-quiet" onClick={report}>
@@ -367,10 +471,21 @@ function PostItem({ post }) {
       {message && <p>{message}</p>}
 
       {comments.map((commentItem) => (
-        <p className="comment" key={commentItem._id}>
-          <strong>{commentItem.author?.name || "Member"}:</strong>{" "}
-          {commentItem.content}
-        </p>
+        <div className="comment" key={commentItem._id}>
+          <p>
+            <strong>{commentItem.author?.name || "Member"}:</strong>{" "}
+            {commentItem.content}
+          </p>
+          {user?.id === (commentItem.author?.id || commentItem.author?._id) && (
+            <button
+              className="button button-quiet"
+              type="button"
+              onClick={() => deleteComment(commentItem._id)}
+            >
+              Delete comment
+            </button>
+          )}
+        </div>
       ))}
     </article>
   );
